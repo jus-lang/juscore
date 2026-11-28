@@ -1,0 +1,4 @@
+(library
+ (name driver)
+ (wrapped false)
+ (libraries diagnostics syntax typing scenario))

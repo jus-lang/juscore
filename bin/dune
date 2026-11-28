@@ -1,0 +1,5 @@
+(executable
+ (name main)
+ (public_name jus)
+ (package juscore)
+ (libraries driver cmdliner))
