@@ -1,0 +1,3 @@
+(library
+ (name loc)
+ (wrapped false))

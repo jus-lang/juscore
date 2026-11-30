@@ -1,0 +1,6 @@
+(lang dune 3.21)
+
+(implicit_transitive_deps false)
+
+(package
+ (name juscore))
