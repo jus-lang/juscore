@@ -1,0 +1,11 @@
+(tests
+ (names
+  test_loc
+  test_code
+  test_collector
+  test_render_json
+  test_render_human
+  test_render
+  test_pipeline)
+ (libraries alcotest loc diagnostics driver yojson)
+ (deps %{project_root}/docs/juscore-language-definition.md))

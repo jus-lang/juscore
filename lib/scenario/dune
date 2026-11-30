@@ -1,0 +1,4 @@
+(library
+ (name scenario)
+ (wrapped false)
+ (libraries loc diagnostics syntax typing interp))
