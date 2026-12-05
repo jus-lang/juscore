@@ -1,8 +1,8 @@
-(* Casos da JC-M1-006a de specs/M1-testes.md, versão 1.7 (DT-086, DT-088): C.1,
-   C.2, C.3, T-PAR-68, C.5, C.6 sem o T-PAR-84, C.7, C.8, T-PAR-90 e 91 (73
-   casos). Os casos da
-   006b (E102, E103 e T-PAR-84) entram na 006b. Os casos D são transcritos com
-   o valor proposto na especificação, na ficha ou no parse.mli.
+(* Casos da JC-M1-006 de specs/M1-testes.md, versão 1.7 (DT-086, DT-088):
+   006a: C.1, C.2, C.3, T-PAR-68, C.5, C.6 sem o T-PAR-84, C.7, C.8, T-PAR-90
+   e 91 (73 casos); 006b: C.4 sem o T-PAR-68 e T-PAR-84 (10 casos). Os casos
+   D são transcritos com o valor proposto na especificação, na ficha ou no
+   parse.mli.
 
    As árvores são comparadas por uma impressora local, na notação abreviada
    da especificação: [Add(a, b)] para [Binop], o nome para [Var], o valor para
@@ -841,6 +841,115 @@ let t_par_89 () =
       Alcotest.check span_t "T-PAR-89 b" (sp (3, 13) (3, 14)) right.espan
   | _ -> Alcotest.fail "T-PAR-89: forma"
 
+(* C.4 E102, E103 e fim do arquivo (006b) *)
+
+let not_closed kw = "'" ^ kw ^ "' starting here is not closed with 'end'"
+
+let t_par_56 () =
+  check_err ~message:(not_closed "structure") "T-PAR-56"
+    "contract C\nstructure S where\n  a : Nat\nentry e() := 1\n" E102
+    (sp (2, 1) (2, 10))
+
+let t_par_57 () =
+  check_err "T-PAR-57"
+    "contract C\ninductive T where\n  | A\ndef f() : Nat := 1\n" E102
+    (sp (2, 1) (2, 10))
+
+let t_par_58 () =
+  check_err ~message:(not_closed "match") "T-PAR-58 (a)"
+    "contract C\ndef f(x : T) : Nat :=\n  match x with\n  | A => 1\n" E102
+    (sp (3, 3) (3, 8));
+  check_err "T-PAR-58 (b)"
+    "contract C\ndef f(x : T) : Nat :=\n  (match x with | A => 1)\n" E102
+    (sp (3, 4) (3, 9))
+
+let t_par_59 () =
+  check_err "T-PAR-59 (a) dois abertos"
+    "contract C\n\
+     def f(x : T) : Nat :=\n\
+    \  match x with\n\
+    \  | A => match x with\n\
+    \         | B => 1\n"
+    E102
+    (sp (4, 10) (4, 15));
+  check_err "T-PAR-59 (b) só o interno fechado"
+    "contract C\n\
+     def f(x : T) : Nat :=\n\
+    \  match x with\n\
+    \  | A => match x with | B => 1 end\n"
+    E102
+    (sp (3, 3) (3, 8));
+  check_err "T-PAR-59 (c) controle"
+    "contract C\ndef f(x : T) : Nat :=\n  match x with | A => 1 2\n" E101
+    (sp (3, 25) (3, 26))
+
+let header_msg = "a file must start with exactly one 'contract' header"
+
+let t_par_64 () =
+  check_err "T-PAR-64 vazio" "" E103 (sp (1, 1) (1, 1));
+  check_err "T-PAR-64 comentário" "-- x\n" E103 (sp (2, 1) (2, 1))
+
+let t_par_65 () =
+  check_err "T-PAR-65 structure" "structure S where end\n" E103
+    (sp (1, 1) (1, 10));
+  check_err "T-PAR-65 +" "+\n" E103 (sp (1, 1) (1, 2))
+
+let t_par_66 () =
+  check_err "T-PAR-66 seguido" "contract C\ncontract D\n" E103
+    (sp (2, 1) (2, 9));
+  check_err "T-PAR-66 depois de def"
+    "contract C\ndef f() : Nat := 1\ncontract D\n" E103
+    (sp (3, 1) (3, 9))
+
+let t_par_67 () =
+  check_err "T-PAR-67 expressão" "contract C\ndef f() : Nat := contract\n" E101
+    (sp (2, 18) (2, 26));
+  check_err "T-PAR-67 structure" "contract C\nstructure S where\n  contract\n"
+    E101
+    (sp (3, 3) (3, 11))
+
+let t_par_69 () =
+  check_err ~message:header_msg "T-PAR-69" "" E103 (sp (1, 1) (1, 1))
+
+(* C.6 Robustez por prefixos (T-PAR-84) *)
+
+let final_pos s =
+  String.fold_left
+    (fun (l, c) ch -> if ch = '\n' then (l + 1, 1) else (l, c + 1))
+    (1, 1) s
+
+let pos_le (a : Loc.pos) (l, c) = a.line < l || (a.line = l && a.col <= c)
+let allowed = Code.[ E001; E002; E003; E004; E005; E101; E102; E103 ]
+
+let t_par_84 () =
+  let n = ref 0 in
+  List.iteri
+    (fun i b ->
+      let s = text b in
+      for k = 0 to String.length s do
+        incr n;
+        let p = String.sub s 0 k in
+        let name = Printf.sprintf "T-PAR-84 bloco %d, prefixo %d" i k in
+        match Parse.parse_program ~file p with
+        | Ok _ -> ()
+        | Error [ d ] ->
+            if not (List.mem d.code allowed) then
+              Alcotest.failf "%s: código %s" name (Code.to_string d.code);
+            let fl, fc = final_pos p in
+            if
+              not
+                (pos_le d.span.start (d.span.stop.line, d.span.stop.col)
+                && pos_le d.span.stop (fl, fc))
+            then Alcotest.failf "%s: span %s fora do prefixo" name (describe d)
+        | Error ds -> Alcotest.failf "%s: %d diagnósticos" name (List.length ds)
+        | exception e ->
+            Alcotest.failf "%s: exceção %s" name (Printexc.to_string e)
+      done;
+      ignore (ok (Printf.sprintf "T-PAR-84 bloco %d inteiro" i) s))
+    (Lazy.force blocks);
+  Alcotest.(check int) "T-PAR-84 prefixos" 4138 !n;
+  check_err "T-PAR-84 prefixo vazio" "" E103 (sp (1, 1) (1, 1))
+
 let () =
   let tc name f = Alcotest.test_case name `Quick f in
   Alcotest.run "Parse"
@@ -939,4 +1048,17 @@ let () =
           tc "T-PAR-88" t_par_88;
           tc "T-PAR-89" t_par_89;
         ] );
+      ( "E102, E103 e fim do arquivo",
+        [
+          tc "T-PAR-56 E102 structure" t_par_56;
+          tc "T-PAR-57 E102 inductive" t_par_57;
+          tc "T-PAR-58 E102 match" t_par_58;
+          tc "T-PAR-59 blocos aninhados" t_par_59;
+          tc "T-PAR-64 E103 sem cabeçalho" t_par_64;
+          tc "T-PAR-65 E103 sem cabeçalho" t_par_65;
+          tc "T-PAR-66 E103 repetido" t_par_66;
+          tc "T-PAR-67 contract onde só cabe outra coisa" t_par_67;
+          tc "T-PAR-69 mensagem do E103" t_par_69;
+        ] );
+      ("robustez", [ tc "T-PAR-84 prefixos" t_par_84 ]);
     ]

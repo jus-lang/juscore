@@ -181,14 +181,102 @@ let syntax_error ~source ~eof cp (l : Lexer.located) seen =
     fixes = empty_parens_fix seen;
   }
 
+(* The open blocks on the stack, innermost first, with the span of their
+   keyword (plan of M1, 5.2; DT-089): an open [match] is the element
+   [match_header], which starts at the keyword; [structure] and [inductive]
+   stay on the stack as terminals until their [end]. *)
+let open_blocks env =
+  (* [ends]: the [end] tokens already on the stack above, whose block is not
+     reduced yet (the parser reduces it only after the next token). Each one
+     closes the nearest block below it. *)
+  let rec go env ends acc =
+    match I.top env with
+    | None -> List.rev acc
+    | Some (I.Element (s, _, startp, endp)) -> (
+        let block keyword stop =
+          if ends > 0 then (ends - 1, acc)
+          else (ends, (keyword, Lexer.span_of_positions startp stop) :: acc)
+        in
+        let ends, acc =
+          match I.incoming_symbol s with
+          | I.T Tokens.MenhirInterpreter.T_END -> (ends + 1, acc)
+          | I.N I.N_match_header ->
+              block "match" { startp with pos_cnum = startp.pos_cnum + 5 }
+          | I.T Tokens.MenhirInterpreter.T_STRUCTURE -> block "structure" endp
+          | I.T Tokens.MenhirInterpreter.T_INDUCTIVE -> block "inductive" endp
+          | _ -> (ends, acc)
+        in
+        match I.pop env with
+        | None -> List.rev acc
+        | Some env -> go env ends acc)
+  in
+  go env 0 []
+
+let rec settle cp =
+  match (cp : _ I.checkpoint) with
+  | I.Shifting _ | I.AboutToReduce _ -> settle (I.resume cp)
+  | _ -> cp
+
+(* The criterion of E102 (plan of M1, 5.2, finding D of DT-073): [end] is
+   acceptable at [cp], and inserting from 1 to [k] [end] makes the token [l]
+   acceptable. The checkpoints are persistent: nothing is changed. *)
+let closed_by_ends cp (l : Lexer.located) k =
+  let rec go cp i =
+    i <= k
+    &&
+    match settle (I.offer cp (END, l.startp, l.startp)) with
+    | I.InputNeeded _ as cp -> I.acceptable cp l.tok l.startp || go cp (i + 1)
+    | _ -> false
+  in
+  I.acceptable cp END l.startp && go cp 1
+
+let header_message = "a file must start with exactly one 'contract' header"
+
+(* A syntax error on the token [l], offered at the checkpoint [cp]: E103,
+   E102 or E101 (plan of M1, 5.2; DT-076). [header] is false for
+   [parse_expr], where there is no [contract] header. *)
+let classify ~source ~eof ~header cp (l : Lexer.located) seen =
+  let error code span message =
+    {
+      Diagnostic.code;
+      message;
+      span;
+      expected = None;
+      found = None;
+      notes = [];
+      related = [];
+      fixes = [];
+    }
+  in
+  let starts_decl = [ STRUCTURE; INDUCTIVE; DEF; ENTRY; EOF ] in
+  if header && List.length seen = 1 then
+    (* The first token is not [contract]. *)
+    error Code.E103 (Lexer.span l) header_message
+  else if
+    header
+    && (match l.tok with CONTRACT -> true | _ -> false)
+    && List.exists (fun t -> I.acceptable cp t l.startp) starts_decl
+  then
+    (* A repeated [contract] where a declaration could start (DT-076). *)
+    error Code.E103 (Lexer.span l) header_message
+  else
+    let blocks =
+      match cp with I.InputNeeded env -> open_blocks env | _ -> []
+    in
+    match blocks with
+    | (keyword, span) :: _ when closed_by_ends cp l (List.length blocks) ->
+        error Code.E102 span
+          (Printf.sprintf "'%s' starting here is not closed with 'end'" keyword)
+    | _ -> syntax_error ~source ~eof cp l seen
+
 (* [last] is the last checkpoint that asked for a token, with the token
    offered to it. *)
-let rec loop ~source ~eof ~lex_error tokens seen last cp =
+let rec loop ~source ~eof ~header ~lex_error tokens seen last cp =
   match (cp : _ I.checkpoint) with
   | I.InputNeeded _ -> (
       match tokens with
       | (l : Lexer.located) :: rest ->
-          loop ~source ~eof ~lex_error rest (l :: seen) (cp, l)
+          loop ~source ~eof ~header ~lex_error rest (l :: seen) (cp, l)
             (I.offer cp (l.tok, l.startp, l.endp))
       | [] -> (
           match lex_error with
@@ -200,10 +288,10 @@ let rec loop ~source ~eof ~lex_error tokens seen last cp =
               let at_end = { l with tok = EOF; startp = l.endp } in
               Error [ syntax_error ~source ~eof cp at_end seen ]))
   | I.Shifting _ | I.AboutToReduce _ ->
-      loop ~source ~eof ~lex_error tokens seen last (I.resume cp)
+      loop ~source ~eof ~header ~lex_error tokens seen last (I.resume cp)
   | I.HandlingError _ | I.Rejected ->
       let cp_in, l = last in
-      Error [ syntax_error ~source ~eof cp_in l seen ]
+      Error [ classify ~source ~eof ~header cp_in l seen ]
   | I.Accepted v -> Ok v
 
 let parse_program ~file source =
@@ -215,7 +303,8 @@ let parse_program ~file source =
   in
   let cp = Parser.Incremental.program p0 in
   let start = { Lexer.tok = EOF; startp = p0; endp = p0 } in
-  loop ~source ~eof:"end of file" ~lex_error:o.error o.tokens [] (cp, start) cp
+  loop ~source ~eof:"end of file" ~header:true ~lex_error:o.error o.tokens []
+    (cp, start) cp
 
 let parse_expr ~source ~after tokens =
   let tokens =
@@ -227,5 +316,5 @@ let parse_expr ~source ~after tokens =
   let eof = { Lexer.tok = EOF; startp = p; endp = p } in
   let cp = Parser.Incremental.expr_only after in
   let start = { Lexer.tok = EOF; startp = after; endp = after } in
-  loop ~source ~eof:"end of expression" ~lex_error:None (tokens @ [ eof ]) []
-    (cp, start) cp
+  loop ~source ~eof:"end of expression" ~header:false ~lex_error:None
+    (tokens @ [ eof ]) [] (cp, start) cp
