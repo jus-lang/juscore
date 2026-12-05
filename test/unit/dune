@@ -6,6 +6,7 @@
   test_render_json
   test_render_human
   test_render
-  test_pipeline)
- (libraries alcotest loc diagnostics driver yojson)
+  test_pipeline
+  test_ast)
+ (libraries alcotest loc diagnostics driver syntax zarith yojson)
  (deps %{project_root}/docs/juscore-language-definition.md))

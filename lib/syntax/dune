@@ -1,4 +1,4 @@
 (library
  (name syntax)
  (wrapped false)
- (libraries loc diagnostics))
+ (libraries loc diagnostics zarith))
