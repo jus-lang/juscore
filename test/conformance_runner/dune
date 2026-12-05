@@ -1,0 +1,16 @@
+; The runner of the conformance cases (JC-M1-009; CONF-01, DT-052). It is a
+; black box: it runs jus as a process and links no library of the project.
+; The binaries field puts runner in the PATH of the cram test (VER-RUN-01),
+; without installing it.
+
+(env
+ (_
+  (binaries
+   (runner.exe as runner))))
+
+(executable
+ (name runner)
+ (libraries yojson))
+
+(cram
+ (deps %{bin:jus} %{bin:runner}))
