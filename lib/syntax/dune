@@ -1,14 +1,19 @@
 (library
  (name syntax)
  (wrapped false)
- (libraries loc diagnostics zarith))
+ (libraries loc diagnostics zarith menhirLib))
 
 (ocamllex lexer)
 
-; Só os tokens (plano do M1, seção 2.1; VER-MENHIR-01): o lexer compila antes
-; do parser. O parser.mly (JC-M1-006) acrescenta a segunda stanza.
+; Plano do M1, seção 2.1 (VER-MENHIR-01): os tokens num arquivo próprio, para
+; o lexer compilar antes do parser; o parser.mly é gerado junto com eles.
 
 (menhir
  (modules tokens)
  (explain false)
  (flags --only-tokens --table --inspection))
+
+(menhir
+ (modules tokens parser)
+ (merge_into parser)
+ (flags --external-tokens Tokens --table --inspection --strict))

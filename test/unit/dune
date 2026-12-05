@@ -8,6 +8,7 @@
   test_render
   test_pipeline
   test_ast
-  test_lexer)
+  test_lexer
+  test_parse)
  (libraries alcotest loc diagnostics driver syntax zarith yojson)
  (deps %{project_root}/docs/juscore-language-definition.md))
