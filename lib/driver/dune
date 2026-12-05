@@ -1,4 +1,4 @@
 (library
  (name driver)
  (wrapped false)
- (libraries diagnostics syntax typing scenario))
+ (libraries loc diagnostics syntax typing scenario yojson zarith))
