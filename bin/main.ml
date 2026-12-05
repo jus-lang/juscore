@@ -1,7 +1,8 @@
-(* The jus command line of milestone M0 (architecture §7, §11.1): only
-   [jus version] and [jus diagnostics --list]. Exit codes: 0 on success, 3 on
-   usage or internal errors (every Cmdliner error is mapped to 3, and so is a
-   failure to write the standard output).
+(* The jus command line (architecture §7, §11.1): [jus version] and
+   [jus diagnostics --list] (milestone M0), [jus ast --json] and [jus check]
+   (milestone M1). Exit codes: 0 on success, 1 when the contract has errors
+   ([ast] and [check]), 3 on usage or internal errors (every Cmdliner error is
+   mapped to 3, and so is a failure to write the standard output).
 
    A pipe closed by the reader (for example [jus version | head -c0]) ends the
    process with SIGPIPE (shell status 141). This is deliberate: it is the usual
@@ -11,12 +12,61 @@
 open Cmdliner
 
 (* The exit codes documented in the help of every command, instead of the
-   Cmdliner defaults (123, 124, 125), which jus never returns. *)
-let exits =
-  [
-    Cmd.Exit.info 0 ~doc:"on success.";
-    Cmd.Exit.info 3 ~doc:"on usage errors and internal errors.";
-  ]
+   Cmdliner defaults (123, 124, 125), which jus never returns: 0 and 3 for the
+   commands that do not read a contract; 0, 1 and 3 for the others. *)
+let success = Cmd.Exit.info 0 ~doc:"on success."
+let errors = Cmd.Exit.info 1 ~doc:"when the contract has errors."
+let usage = Cmd.Exit.info 3 ~doc:"on usage errors and internal errors."
+let exits = [ success; usage ]
+let exits_with_errors = [ success; errors; usage ]
+
+(* Writes what a command of the pipeline produced and returns its exit code. An
+   output larger than the channel's buffer is written here, and not only by
+   [flush_stdout]: a failure to write it is handled in the same way, code 3
+   (DT-098, A1), instead of escaping to Cmdliner. *)
+let emit (o : Pipeline.output) =
+  match print_string o.stdout with
+  | () ->
+      prerr_string o.stderr;
+      o.code
+  | exception Sys_error _ ->
+      close_out_noerr stdout;
+      3
+
+let file =
+  Arg.(
+    required
+    & pos 0 (some string) None
+    & info [] ~docv:"FILE" ~doc:"The contract file.")
+
+let ast_cmd =
+  let json =
+    Arg.(
+      value & flag & info [ "json" ] ~doc:"Write the tree in JSON (required).")
+  in
+  let run json path =
+    if json then `Ok (emit (Pipeline.ast_file ~path))
+    else `Error (true, "the option --json is required")
+  in
+  let doc = "Write the syntax tree of a contract in JSON." in
+  Cmd.v
+    (Cmd.info "ast" ~doc ~exits:exits_with_errors)
+    Term.(ret (const run $ json $ file))
+
+let check_cmd =
+  let diagnostics =
+    let names = List.map (fun n -> (n, n)) Pipeline.renderer_names in
+    Arg.(
+      value
+      & opt (enum names) "human"
+      & info [ "diagnostics" ] ~docv:"NAME"
+          ~doc:"The renderer of the diagnostics (see jus diagnostics --list).")
+  in
+  let run diagnostics path = emit (Pipeline.check_file ~diagnostics ~path) in
+  let doc = "Check a contract and write its diagnostics." in
+  Cmd.v
+    (Cmd.info "check" ~doc ~exits:exits_with_errors)
+    Term.(const run $ diagnostics $ file)
 
 let version_cmd =
   let run () =
@@ -56,7 +106,9 @@ let diagnostics_cmd =
 
 let main =
   let doc = "The JusCore tool." in
-  Cmd.group (Cmd.info "jus" ~doc ~exits) [ version_cmd; diagnostics_cmd ]
+  Cmd.group
+    (Cmd.info "jus" ~doc ~exits:exits_with_errors)
+    [ ast_cmd; check_cmd; diagnostics_cmd; version_cmd ]
 
 (* Flushes the standard output before [exit]. If the write fails, the channel
    is closed without raising, so that [exit] does not try to write again and
